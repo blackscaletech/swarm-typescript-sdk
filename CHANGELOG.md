@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+## 0.1.3 - 2026-12-15
+
+- Respect the server's granted lease deadline, including shorter grants and runtime caps.
+- Stop work on stalled or invalid renewals and report uncertain outcomes without replaying execution.
 - Add a repository-only code workflow example for bounded Task summaries,
-  selected Run reads and explicit, replay-safe report publication. Existing
-  package source, exports, dependencies and version are unchanged.
+  selected Run reads and explicit, replay-safe report publication.
 
 ## 0.1.2 - 2026-10-20
 

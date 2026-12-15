@@ -23,6 +23,7 @@ import {
 test("runConnectedCoreOnce executes the canonical credential-bound lifecycle", async () => {
   const requests = [];
   let executionCalls = 0;
+  const renewed = new Date().toISOString();
   const client = new SwarmClient({
     baseUrl: "https://swarm.example",
     fetch: async (url, init) => {
@@ -73,8 +74,8 @@ test("runConnectedCoreOnce executes the canonical credential-bound lifecycle", a
           leased_by_identity_id: "idn_1",
           status: "active",
           issued_at: "2026-03-11T00:00:00Z",
-          renewed_at: "2026-03-11T00:00:01Z",
-          expires_at: "2026-03-11T00:01:01Z"
+          renewed_at: renewed,
+          expires_at: new Date(Date.now() + 60000).toISOString()
         });
       }
       if (path === "/v1/core-runs/run_1/leases/lease_1/execute") {
@@ -100,7 +101,7 @@ test("runConnectedCoreOnce executes the canonical credential-bound lifecycle", a
 
   assert.equal(result.run.status, "succeeded");
   assert.equal(result.execution.model_call.status, "succeeded");
-  assert.equal(result.runLease.renewed_at, "2026-03-11T00:00:01Z");
+  assert.equal(result.runLease.renewed_at, renewed);
   assert.equal(executionCalls, 1);
   assert.deepEqual(
     requests.map((request) => request.path),
@@ -181,7 +182,8 @@ test("executeConnectedCoreAcquisition preserves ambiguous issued work for canoni
           run_id: "run_1",
           core_id: "core_1",
           leased_by_identity_id: "idn_1",
-          status: "active"
+          status: "active", renewed_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60000).toISOString()
         });
       }
       if (path.endsWith("/execute")) {

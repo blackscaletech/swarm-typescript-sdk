@@ -14,7 +14,7 @@ not disable certificate or hostname verification. See the
 Install the official package from npm:
 
 ```sh
-npm install @blackscaletech/swarm-sdk@0.1.2
+npm install @blackscaletech/swarm-sdk@0.1.3
 ```
 
 ```js

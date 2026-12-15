@@ -11,7 +11,7 @@ function fixture({ failStart = false } = {}) {
     if (action === "start" && failStart) return Response.json({ error: "denied" }, { status: 403 });
     if (action === "execute") return Response.json({ run: { id: "run_synthetic", status: "succeeded" } });
     if (action === "claim-next") return Response.json(acquisition);
-    return Response.json({ id: "lease_synthetic", status: action === "start" ? "running" : "active" });
+    return Response.json({ ...activeLease(), status: action === "start" ? "running" : "active" });
   } }) };
 }
 
@@ -42,7 +42,7 @@ test("lost start or execute and runner-required replies never synthesize failure
         const action = new URL(url).pathname.split("/").at(-1); actions.push(action);
         if (action === target) throw new Error("synthetic lost response");
         if (action === "execute" && target === "runner_required") return Response.json({ requires_runner: true, run: { id: "run_synthetic", status: "running" } });
-        return Response.json({ id: "lease_synthetic", status: "active" });
+        return Response.json(activeLease());
       } });
       await assert.rejects(executeConnectedCoreAcquisition(client, acquisition), error => {
         assert.ok(error instanceof SwarmCoreExecutionUncertainError);
@@ -55,5 +55,41 @@ test("lost start or execute and runner-required replies never synthesize failure
       assert.equal(actions.includes("release"), false);
       assert.ok(actions.filter(action => action === "execute").length <= 1);
     });
+  }
+});
+
+function activeLease(ms = 60000) {
+  return { id: "lease_synthetic", run_id: "run_synthetic", core_id: "core", leased_by_identity_id: "owner",
+    status: "active", renewed_at: new Date().toISOString(), expires_at: new Date(Date.now() + ms).toISOString() };
+}
+
+test("invalid or reassigned grants never execute", async () => {
+  for (const patch of [{ status: "released" }, { core_id: "other" }, { run_id: "other" }, { id: "other" },
+    { leased_by_identity_id: "other" }, { expires_at: "bad" }, { expires_at: new Date(0).toISOString() }]) {
+    const { client, actions } = fixture();
+    client.renewCoreRunLease = async () => ({ ...activeLease(), ...patch });
+    await assert.rejects(executeConnectedCoreAcquisition(client, { ...acquisition, run_lease: activeLease() }),
+      SwarmCoreExecutionUncertainError);
+    assert.deepEqual(actions, ["start"]);
+  }
+});
+
+test("short grants fence execution during a stalled renewal or unchanged cap without losing a receipt", async () => {
+  for (const stalled of [true, false]) {
+    const { client } = fixture();
+    let renewals = 0, executions = 0, grant;
+    client.renewCoreRunLease = async () => {
+      if (++renewals === 1) return grant = activeLease(320);
+      return stalled ? new Promise(() => {}) : grant;
+    };
+    client.executeCoreRun = async (_, __, { signal }) => {
+      executions++;
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      return { run: { id: "run_synthetic", status: "succeeded" } };
+    };
+    const result = await executeConnectedCoreAcquisition(client, acquisition, { ttlSeconds: 1 });
+    assert.equal(result.run.status, "succeeded");
+    assert.equal(executions, 1);
+    assert.equal(renewals, 2);
   }
 });

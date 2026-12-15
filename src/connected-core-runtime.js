@@ -31,46 +31,70 @@ function retryable(error) {
   );
 }
 
-function startLeaseRenewal(client, runId, leaseId, ttlSeconds, workController, signal) {
-  const renewal = linkedAbortController(signal);
-  const renewalController = renewal.controller;
-  const intervalMs = Math.max(1000, Math.floor(Math.max(1, ttlSeconds) * 500));
-  let error = null;
-  let latestLease = null;
-  const loop = (async () => {
-    while (!renewalController.signal.aborted) {
-      try {
-        await sleep(intervalMs, renewalController.signal);
-      } catch {
+function leaseWindow(lease, original, runId, ttlSeconds, began) {
+  const timestamp = value => typeof value === "string" && /(?:Z|[+-]\d\d:\d\d)$/.test(value) ? Date.parse(value) : NaN;
+  const expiry = timestamp(lease?.expires_at);
+  const renewed = timestamp(lease?.renewed_at);
+  const now = performance.now();
+  // Charge the entire request round trip. Clock skew can shorten, never lengthen, a grant.
+  const deadline = Math.min(began + Math.min(ttlSeconds * 1000, expiry - renewed),
+    now + expiry - Date.now(), began + 2147483647) - 50;
+  if (lease?.id !== original.id || lease.run_id !== runId || lease.status !== "active" ||
+      !lease.core_id || !lease.leased_by_identity_id ||
+      (original.core_id && lease.core_id !== original.core_id) ||
+      (original.leased_by_identity_id && lease.leased_by_identity_id !== original.leased_by_identity_id) ||
+      !Number.isFinite(deadline) || deadline <= now) {
+    throw new SwarmCoreExecutionUncertainError("renew", runId, original.id);
+  }
+  return { expiry, deadline };
+}
+
+function startLeaseRenewal(client, runId, original, ttlSeconds, workController, first, began) {
+  let window = leaseWindow(first, original, runId, ttlSeconds, began);
+  const renewal = linkedAbortController(workController.signal);
+  const signal = renewal.controller.signal;
+  let error = null, latestLease = first, timer;
+  const expired = () => new SwarmCoreExecutionUncertainError("renew", runId, original.id);
+  function fail(reason) {
+    if (signal.aborted) return;
+    error = reason;
+    workController.abort(reason);
+  }
+  function arm() {
+    clearTimeout(timer);
+    timer = setTimeout(() => fail(expired()), Math.max(0, window.deadline - performance.now()));
+  }
+  arm();
+  async function renew() {
+    while (!signal.aborted) {
+      const remaining = window.deadline - performance.now();
+      if (remaining < 50) return; // Leave only the independent expiry timer armed.
+      await sleep(remaining / 2, signal);
+      if (signal.aborted) return;
+      const sent = performance.now();
+      if (sent >= window.deadline) throw expired();
+      const lease = await client.renewCoreRunLease(runId, original.id, { ttl_seconds: ttlSeconds }, { signal });
+      if (signal.aborted) return;
+      if (performance.now() >= window.deadline) throw expired();
+      const next = leaseWindow(lease, first, runId, ttlSeconds, sent);
+      latestLease = lease;
+      if (next.expiry <= window.expiry) {
+        // At a runtime cap the same absolute expiry is not a fresh TTL.
+        window.deadline = Math.min(window.deadline, next.deadline);
+        arm();
         return;
       }
-      if (renewalController.signal.aborted) {
-        return;
-      }
-      try {
-        latestLease = await client.renewCoreRunLease(
-          runId,
-          leaseId,
-          { ttl_seconds: ttlSeconds },
-          { signal: renewalController.signal }
-        );
-      } catch (renewalError) {
-        error = renewalError;
-        workController.abort(renewalError);
-        return;
-      }
+      window = next;
+      arm();
     }
-  })();
+  }
+  renew().catch(fail);
   return {
-    get error() {
-      return error;
-    },
-    get latestLease() {
-      return latestLease;
-    },
-    async stop() {
-      renewalController.abort();
-      await loop;
+    get error() { return error; },
+    get latestLease() { return latestLease; },
+    stop() {
+      clearTimeout(timer);
+      renewal.controller.abort();
       renewal.cleanup();
     }
   };
@@ -104,20 +128,14 @@ export async function executeConnectedCoreAcquisition(
   try {
     await client.startCoreRun(runId, leaseId, { signal: linked.controller.signal });
     stage = "renew";
+    const began = performance.now();
     runLease = await client.renewCoreRunLease(
       runId,
       leaseId,
       { ttl_seconds: ttlSeconds },
       { signal: linked.controller.signal }
     );
-    renewal = startLeaseRenewal(
-      client,
-      runId,
-      leaseId,
-      ttlSeconds,
-      linked.controller,
-      linked.controller.signal
-    );
+    renewal = startLeaseRenewal(client, runId, acquisition.run_lease, ttlSeconds, linked.controller, runLease, began);
     stage = "execute";
     const execution = await client.executeCoreRun(runId, leaseId, {
       signal: linked.controller.signal
@@ -144,7 +162,8 @@ export async function executeConnectedCoreAcquisition(
     if (completed) throw error;
     await renewal?.stop();
     runLease = renewal?.latestLease || runLease;
-    const primaryError = renewal?.error || error;
+    if (renewal?.error) throw new SwarmCoreExecutionUncertainError("renew", runId, leaseId);
+    const primaryError = error;
     if (primaryError instanceof SwarmAPIError && primaryError.status >= 400 && primaryError.status < 500 &&
         primaryError.status !== 408 && primaryError.status !== 429) throw primaryError;
     throw primaryError instanceof SwarmCoreExecutionUncertainError ? primaryError : new SwarmCoreExecutionUncertainError(stage, runId, leaseId);
