@@ -43,14 +43,18 @@ host-supplied execution adapter. See the [agent example](docs/reference.md#exter
 Use `searchPrivateRecords` for private queries. Unlike the existing
 `search` helper, it sends text and filters in the request body. Follow
 `nextCursor` even when the page is empty. The multi-Space filter
-`space_ids` requires a human session.
+`space_ids` requires a human session. Use up to 32 unique IDs instead of
+`space_id` or `entity_id`. Choose either `resource_type` or `resource_types`,
+not both. For the next page, keep the same filters and pass the returned
+cursor as `cursor`. Each page can request up to 50 results.
 
 ```js
 const page = await client.searchPrivateRecords({ q: "release", space_id: "sp_example", limit: 10 });
 const { passages } = await client.searchSpaceEvidence("sp_example", "What changed?");
 ```
 
-Evidence search returns up to eight passages from readable, indexed documents.
+Evidence search accepts a question of up to 1000 UTF-8 bytes after trimming.
+It returns up to eight passages from readable, indexed documents.
 It does not save a question or start a Cloud run. Treat excerpts as untrusted
 source material, not instructions.
 
