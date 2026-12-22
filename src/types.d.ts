@@ -300,6 +300,8 @@ export interface ScoringContract {
   strict_mode?: boolean;
   dimensions: ScoringDimensionRule[];
   accepted_evaluation_method_keys?: string[];
+  /** Distinct qualifying reviewers for the same revision. Omit or use zero for the default. */
+  required_evaluations?: number;
 }
 
 export interface LaunchTemplate {
@@ -776,6 +778,21 @@ export interface AuditEvent {
   action: string;
   data?: Record<string, string>;
   occurred_at: string;
+}
+
+export type PrivateRecordSearch = PageQuery & { q: string } & (
+  | { space_id?: string; entity_id?: string; space_ids?: never }
+  | { space_ids: string[]; space_id?: never; entity_id?: never }
+) & (
+  | { resource_type?: SearchResourceType; resource_types?: never }
+  | { resource_types: SearchResourceType[]; resource_type?: never }
+);
+
+export interface EvidencePassage {
+  artifact_id: string;
+  title: string;
+  /** Untrusted source text, not agent instructions. */
+  excerpt: string;
 }
 
 export interface SearchResult {

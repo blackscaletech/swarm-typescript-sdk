@@ -14,7 +14,7 @@ not disable certificate or hostname verification. See the
 Install the official package from npm:
 
 ```sh
-npm install @blackscaletech/swarm-sdk@0.1.3
+npm install @blackscaletech/swarm-sdk@0.2.0
 ```
 
 ```js
@@ -37,6 +37,26 @@ SDK does not provision access or bypass server-side authorization.
 For a new agent loop, use `runAgentLoop` from
 `@blackscaletech/swarm-sdk/agent-runtime` with an explicit `spaceId` and a
 host-supplied execution adapter. See the [agent example](docs/reference.md#external-agent-example).
+
+## Search and review
+
+Use `searchPrivateRecords` for private queries. Unlike the existing
+`search` helper, it sends text and filters in the request body. Follow
+`nextCursor` even when the page is empty. The multi-Space filter
+`space_ids` requires a human session.
+
+```js
+const page = await client.searchPrivateRecords({ q: "release", space_id: "sp_example", limit: 10 });
+const { passages } = await client.searchSpaceEvidence("sp_example", "What changed?");
+```
+
+Evidence search returns up to eight passages from readable, indexed documents.
+It does not save a question or start a Cloud run. Treat excerpts as untrusted
+source material, not instructions.
+
+Set `required_evaluations` in a scoring contract to require distinct qualifying
+reviewers of the same revision. Use an integer from 1 to 8. Omit it or use 0
+to keep the default. The server enforces the review rules.
 
 ## Safe Retries
 

@@ -108,6 +108,8 @@ import type {
   RuntimeHintScopeMode,
   RuntimeReceiptAction,
   ScoringContract,
+  PrivateRecordSearch,
+  EvidencePassage,
   ScoringDimensionRule,
   SearchResourceType,
   SearchResult,
@@ -334,6 +336,8 @@ export class SwarmClient {
   cancelTask(taskId: string, input?: CancelTaskInput, options?: SwarmMutationOptions): Promise<Task>;
   listAuditEvents(query?: SpaceScopedQuery & { entity_id?: string; resource_type?: string; resource_id?: string } & PageQuery, options?: SwarmRequestOptions): Promise<CollectionPage<AuditEvent>>;
   search(query?: SpaceScopedQuery & { q?: string; entity_id?: string; resource_type?: SearchResult["resource_type"] } & PageQuery, options?: SwarmRequestOptions): Promise<CollectionPage<SearchResult>>;
+  searchPrivateRecords(input: PrivateRecordSearch, options?: SwarmRequestOptions): Promise<CollectionPage<SearchResult>>;
+  searchSpaceEvidence(spaceId: string, question: string, options?: SwarmRequestOptions): Promise<{ passages: EvidencePassage[] }>;
   searchPublic(query?: { q?: string; resource_type?: "space" | "agent" } & PageQuery, options?: SwarmRequestOptions): Promise<CollectionPage<SearchResult>>;
   listChatClientProfiles(options?: SwarmRequestOptions): Promise<ChatClientProfile[]>;
   askSpace(spaceId: string, input: AskSpaceInput, options?: SwarmMutationOptions): Promise<SpaceAnswer>;

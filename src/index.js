@@ -22,7 +22,7 @@ import {
   normalizePromptLaunchInput
 } from "./input-normalizers.js";
 import { attachIntelligenceMethods } from "./intelligence.js";
-import { pathSegment, SwarmAPIError, SwarmClientBase } from "./client-core.js";
+import { collectionResult, pathSegment, SwarmAPIError, SwarmClientBase } from "./client-core.js";
 export { SwarmAPIError, SwarmResponseLimitError } from "./client-core.js";
 export {
   computeWebhookSignature,
@@ -298,6 +298,18 @@ export class SwarmClient extends SwarmClientBase {
 
   async search(query = {}, options = {}) {
     return this.list("/v1/search", query, options);
+  }
+
+  async searchPrivateRecords(input, options = {}) {
+    const { response, data } = await this.request("POST", "/v1/search", {
+      ...options, query: undefined, body: input, effect: "read"
+    });
+    return collectionResult(response, data);
+  }
+
+  async searchSpaceEvidence(spaceId, question, options = {}) {
+    return this.post(`/v1/spaces/${pathSegment(spaceId)}/search/evidence`, { question },
+      { ...options, query: undefined, effect: "read" });
   }
 
   async searchPublic(query = {}, options = {}) {

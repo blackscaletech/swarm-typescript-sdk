@@ -24,7 +24,11 @@ export function normalizeScoringContract(input = {}) {
   if (!spec) {
     throw new TypeError("scoring_contract must be an object");
   }
-  constraintObject(spec, ["rubric_key", "version", "pass_threshold", "fail_threshold", "strict_mode", "dimensions", "accepted_evaluation_method_keys"], "scoring_contract");
+  constraintObject(spec, ["rubric_key", "version", "pass_threshold", "fail_threshold", "strict_mode", "dimensions", "accepted_evaluation_method_keys", "required_evaluations"], "scoring_contract");
+  if (spec.required_evaluations !== undefined &&
+      (!Number.isInteger(spec.required_evaluations) || spec.required_evaluations < 0 || spec.required_evaluations > 8)) {
+    throw new TypeError("scoring_contract.required_evaluations must be an integer from 0 to 8");
+  }
   const acceptedMethods = constraintList(spec.accepted_evaluation_method_keys, "accepted_evaluation_method_keys", true);
   if (spec.rubric_key !== undefined && typeof spec.rubric_key !== "string") throw new TypeError("rubric_key must be a string");
   if (spec.strict_mode !== undefined && typeof spec.strict_mode !== "boolean") throw new TypeError("strict_mode must be a boolean");
@@ -55,7 +59,7 @@ export function normalizeScoringContract(input = {}) {
     !Number.isInteger(spec.pass_threshold) &&
     !Number.isInteger(spec.fail_threshold) &&
     dimensions.length === 0 &&
-    spec.strict_mode !== true && acceptedMethods.length === 0
+    spec.strict_mode !== true && acceptedMethods.length === 0 && spec.required_evaluations === undefined
   ) {
     return undefined;
   }
@@ -66,6 +70,7 @@ export function normalizeScoringContract(input = {}) {
     fail_threshold: Number.isInteger(spec.fail_threshold) ? spec.fail_threshold : 0,
     strict_mode: spec.strict_mode === true,
     ...(spec.accepted_evaluation_method_keys !== undefined ? { accepted_evaluation_method_keys: acceptedMethods } : {}),
+    ...(spec.required_evaluations !== undefined ? { required_evaluations: spec.required_evaluations } : {}),
     dimensions
   };
 }

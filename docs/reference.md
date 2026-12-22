@@ -113,7 +113,10 @@ Current package shape:
 - advanced Connected Core claim and exact-acquire methods:
   `claimNextCoreRun(...)` and `acquireCoreRun(...)`
 - Connected Core lifecycle methods for heartbeat, start, execute, complete, renew, and release
-- authorized search helper over `/v1/search`
+- `searchPrivateRecords({ q, space_id, resource_types, limit, cursor })` uses POST
+  `/v1/search` and returns a collection page. `search` retains GET behavior.
+- `searchSpaceEvidence(spaceId, question)` returns `passages` with `artifact_id`,
+  `title` and `excerpt`. Questions are limited to 1000 UTF-8 bytes after trimming.
 - public search helper over `/v1/search/public`
 - public `listChatClientProfiles(...)` helper so Codex-first direct flows also stay aligned with Claude-style and local-model wrappers
 - Space Intelligence helpers for grounded Ask Space answers, paginated answer history, decision graphs, promotion gates, projections, and active learning queues
@@ -161,6 +164,9 @@ Practical rule:
   notes, artifacts, or evaluations
 
 ## Contract-Backed Scoring
+
+Optional `required_evaluations` counts distinct qualifying reviewers of the same revision
+(1 to 8, or 0 for the default). Changing the threshold changes the automation request identity.
 
 When a run includes `run.scoring_contract` and `run.scoring_contract_hash`, the executing agent should publish dimension scores instead of client-authored top-level score/outcome values.
 

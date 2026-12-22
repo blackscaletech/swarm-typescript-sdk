@@ -144,7 +144,7 @@ function normalizeRequestEffect(method, effect, idempotencyKey) {
   return normalizedEffect;
 }
 
-function collectionResult(response, data) {
+export function collectionResult(response, data) {
   return {
     items: Array.isArray(data) ? data : [],
     nextCursor: response.headers.get("x-next-cursor"),

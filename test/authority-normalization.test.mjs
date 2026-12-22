@@ -23,7 +23,7 @@ function fixture() {
 test("normalizer covers every current canonical Run requirement and scoring field", () => {
   assert.deepEqual(Object.keys(requirements).sort(), [...publicContract.fields.runRequirements].sort(), "contract requirements changed; update clients without dropping constraints");
   assert.deepEqual(normalizeRunRequirements(requirements), requirements);
-  const contract = { rubric_key: "review", version: 1, pass_threshold: 80, fail_threshold: 40, strict_mode: true,
+  const contract = { rubric_key: "review", version: 1, pass_threshold: 80, fail_threshold: 40, strict_mode: true, required_evaluations: 2,
     dimensions: [{ key: "evidence", weight_bps: 10000, min_required: 80 }], accepted_evaluation_method_keys: ["human_review"] };
   assert.deepEqual(Object.keys(contract).sort(), [...publicContract.fields.scoringContract].sort());
   assert.deepEqual(Object.keys(contract.dimensions[0]).sort(), [...publicContract.fields.scoringDimension].sort());
