@@ -285,7 +285,9 @@ await runAgentLoop(worker, {
 execute, signal })`; give each new acquire intent its own persisted key.
 
 The loop follows cursors on idle and acquired pages and periodically revisits
-the head (`headRevisitIntervalMs`, 1..3600000 ms), then resumes its saved tail.
+the head after 32 pages or the configured interval (`headRevisitIntervalMs`,
+1..3600000 ms), then resumes its saved tail. An idle page that repeats its
+cursor or has none waits at least 50 ms, even with a zero retry hint.
 Slow polls cannot replace every tail request with another head revisit.
 Server `retry_after_ms` and
 429/503 backoff are bounded to 30 seconds. Requests retry at most twice by

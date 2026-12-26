@@ -135,13 +135,33 @@ test("slow polls preserve the tail between timed head revisits", async t => {
   const stop = new AbortController();
   const { client, requests } = harness(() => Response.json({ idle: true, next_cursor: "tail", retry_after_ms: 0 }));
   let pages = 0;
-  await assert.rejects(runAgentLoop(client, options({ signal: stop.signal, headRevisitIntervalMs: 30_000,
+  const finished = assert.rejects(runAgentLoop(client, options({ signal: stop.signal, headRevisitIntervalMs: 30_000,
     onIdle() {
       t.mock.timers.tick(31_000);
       if (++pages === 5) stop.abort(new Error("finished"));
     }
   })), /finished/);
+  await flush();
+  assert.equal(pages, 3);
+  t.mock.timers.tick(49);
+  await flush();
+  assert.equal(pages, 3);
+  t.mock.timers.tick(1);
+  await finished;
   assert.deepEqual(calls(requests, "runs:claim-next").map(req => req.body.cursor), [undefined, undefined, "tail", undefined, "tail"]);
+});
+
+test("fast scans revisit the head every 32 pages without discarding any tail position", async () => {
+  const stop = new AbortController();
+  const { client, requests } = harness(({body}) => {
+    const page = Number(body.cursor ?? 0);
+    if (page === 99) stop.abort(new Error("finished"));
+    return Response.json({ idle: true, next_cursor: String(page + 1), retry_after_ms: 0 });
+  });
+  await assert.rejects(runAgentLoop(client, options({ signal: stop.signal })), /finished/);
+  const cursors = requests.map(r => r.body.cursor);
+  assert.deepEqual(cursors.flatMap((value, index) => value ? [] : [index]), [0, 32, 64, 96]);
+  assert.deepEqual(cursors.filter(Boolean), Array.from({ length: 99 }, (_, i) => String(i + 1)));
 });
 
 test("once preserves idle cursor and retry hint without executing", async () => {

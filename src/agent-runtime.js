@@ -3,6 +3,7 @@ import { createTimedAbortSignal } from "./event-stream.js";
 import { computeLoopDelayMs, linkedAbortController, sleep } from "./runtime-utils.js";
 
 const MAX_DELAY_MS = 30_000;
+const MAX_SCAN_PAGES = 32;
 
 function boundedNumber(value, fallback, min, max, name) {
   const number = value ?? fallback;
@@ -337,24 +338,31 @@ export async function runAgentLoop(client, input = {}) {
   options.signal = linked.controller.signal;
   let cursor;
   let headVisitedAt = Date.now();
+  let pages = 0;
   let mustScanTail = false;
   try {
     for (;;) {
       throwIfAborted(options.signal);
       let resumeCursor;
-      if (cursor && !mustScanTail && Date.now() - headVisitedAt >= revisitMs) {
+      if (cursor && !mustScanTail && (pages >= MAX_SCAN_PAGES || Date.now() - headVisitedAt >= revisitMs)) {
         resumeCursor = cursor;
         cursor = undefined;
       }
-      if (!cursor) headVisitedAt = Date.now();
+      if (!cursor) {
+        headVisitedAt = Date.now();
+        pages = 0;
+      }
       const { claim, execution } = await runAgentOnce(client, { ...options, cursor });
+      pages++;
+      const stalled = !execution && !resumeCursor && (!claim.next_cursor || claim.next_cursor === cursor);
       cursor = resumeCursor || claim.next_cursor || undefined;
       mustScanTail = Boolean(resumeCursor);
       await withAbort(() => execution ? options.onExecution?.(execution) : options.onIdle?.(claim), options.signal);
       throwIfAborted(options.signal);
       const hint = retryHintMs(claim.retry_after_ms);
       const delay = hint ?? (execution || cursor ? 0 : pollMs);
-      await sleep(delay, options.signal);
+      // Only an advancing idle page gets a zero-delay continuation.
+      await sleep(stalled ? Math.max(50, delay) : delay, options.signal);
     }
   } finally {
     linked.cleanup();
