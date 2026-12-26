@@ -299,8 +299,13 @@ A successful adapter result requires a non-empty `body`. Return
 `{ outcome: "failed" }` or `{ outcome: "canceled" }` for an explicit terminal
 failure or cancellation; either may include an optional result body.
 A thrown adapter error reports
-only a sanitized `failed` outcome, not its error text; signal cancellation, API errors
-and ownership failures release instead. The loop rejects on abort or exhausted
+only a sanitized `failed` outcome, not its error text. Cancellation or loss of
+ownership attempts cleanup before completion. A callback that throws
+`SwarmAPIError` stops the loop without a terminal write or explicit release.
+The same applies when a completion response is uncertain. Unlike 0.2.0, this
+does not immediately requeue possibly applied work. Expiry can still requeue it;
+reconcile external effects using the original operation key before retrying.
+The loop rejects on abort or exhausted
 request/lifecycle failure, never restarting the adapter for that claim. A lost
 terminal response retries only completion; if recovery is exhausted, reconcile
 server state instead of re-executing the acquisition. These helpers are not a

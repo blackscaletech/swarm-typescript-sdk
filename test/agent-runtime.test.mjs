@@ -330,7 +330,7 @@ test("renewal revocation aborts the adapter and late success cannot publish", as
   let adapterSignal;
   const { client, requests } = harness(req => {
     if (req.path.endsWith("/renew") && ++renewals === 2) return problem(403, "credential_revoked");
-  }, { durationMs: 90 });
+  }, { durationMs: 900 });
   const running = runAgentOnce(client, options({ execute: ctx => {
     adapterSignal = ctx.signal;
     return lateResult.promise;
@@ -338,7 +338,7 @@ test("renewal revocation aborts the adapter and late success cannot publish", as
   const rejected = assert.rejects(running, error => error instanceof SwarmAPIError && error.status === 403);
   await flush();
   assert.equal(adapterSignal.aborted, false);
-  t.mock.timers.tick(30);
+  t.mock.timers.tick(300);
   await flush();
   await rejected;
   assert.equal(adapterSignal.aborted, true);
@@ -356,11 +356,11 @@ test("adapter returning during in-flight renewal must await its fence, not publi
   let renewals = 0;
   const { client, requests } = harness(req => {
     if (req.path.endsWith("/renew") && ++renewals === 2) return renewResponse.promise;
-  }, { durationMs: 90 });
+  }, { durationMs: 900 });
   const running = runAgentOnce(client, options({ execute: () => result.promise }));
   const rejected = assert.rejects(running, error => error instanceof SwarmAPIError && error.status === 409);
   await flush();
-  t.mock.timers.tick(30);
+  t.mock.timers.tick(300);
   await flush();
   result.resolve({ body: "Would-be success" });
   await flush();
@@ -377,11 +377,11 @@ test("renewal failure also cancels a pending context fetch", async t => {
   const { client, requests } = harness(req => {
     if (req.path.endsWith("/renew") && ++renewals === 2) return problem(403);
     if (req.path.endsWith("/context")) return new Promise(() => {});
-  }, { durationMs: 90 });
+  }, { durationMs: 900 });
   const running = runAgentOnce(client, options({ execute: () => assert.fail("adapter") }));
   const rejected = assert.rejects(running, error => error instanceof SwarmAPIError && error.status === 403);
   await flush();
-  t.mock.timers.tick(30);
+  t.mock.timers.tick(300);
   await rejected;
   assert.equal(calls(requests, "/context")[0].signal.aborted, true);
   assert.equal(calls(requests, "/complete").length, 0);
@@ -394,16 +394,16 @@ test("lease expiry cancels stalled renewal and execution without publishing", as
   let adapterSignal;
   const { client, requests } = harness(req => {
     if (req.path.endsWith("/renew") && ++renewals === 2) return new Promise(() => {});
-  }, { durationMs: 90 });
+  }, { durationMs: 900 });
   const running = runAgentOnce(client, options({ execute: ctx => {
     adapterSignal = ctx.signal;
     return new Promise(() => {});
   } }));
   const rejected = assert.rejects(running, /lease expired/);
   await flush();
-  t.mock.timers.tick(30);
+  t.mock.timers.tick(300);
   await flush();
-  t.mock.timers.tick(60);
+  t.mock.timers.tick(600);
   await rejected;
   assert.equal(adapterSignal.aborted, true);
   assert.equal(calls(requests, "/complete").length, 0);
@@ -464,23 +464,30 @@ test("generic callback failure reports sanitized failure, not retryable polling"
   }
 });
 
-test("callback API status is not a retryable loop error and does not publish", async () => {
-  const error = new SwarmAPIError("network unavailable", { status: 503 });
-  const { client, requests } = harness();
-  await assert.rejects(runAgentLoop(client, options({ execute: () => { throw error; } })), actual => actual === error);
-  assert.equal(calls(requests, "runs:claim-next").length, 1);
-  assert.equal(calls(requests, "/complete").length, 0);
-  assert.equal(calls(requests, "/release").length, 1);
+test("a callback API error never publishes, explicitly requeues or retries work", async () => {
+  for (const status of [401, 403, 408, 409, 422, 429, 500, 503]) {
+    for (const exact of [false, true]) {
+      const error = new SwarmAPIError("private callback error", { status });
+      const { client, requests } = harness();
+      let callsToHost = 0;
+      const input = options({ execute: () => { callsToHost++; throw error; } });
+      await assert.rejects(exact ? executeAgentAcquisition(client, acquisition(), input) :
+        runAgentLoop(client, input), actual => actual === error);
+      assert.equal(callsToHost, 1);
+      assert.equal(calls(requests, "runs:claim-next").length, exact ? 0 : 1);
+      assert.equal(calls(requests, "/complete").length + calls(requests, "/release").length, 0);
+    }
+  }
 });
 
-test("failure reporting and release errors never replace the callback error", async () => {
+test("an uncertain failure report preserves the callback error without releasing", async () => {
   const error = new Error("adapter error must stay primary");
   const { client, requests } = harness(req => {
     if (req.path.endsWith("/complete") || req.path.endsWith("/release")) return problem(503);
   });
   await assert.rejects(runAgentOnce(client, options({ retryLimit: 0, execute: () => { throw error; } })), actual => actual === error);
   assert.equal(calls(requests, "/complete").length, 1);
-  assert.equal(calls(requests, "/release").length, 1);
+  assert.equal(calls(requests, "/release").length, 0);
 });
 
 test("empty/invalid adapter results cannot counterfeit a succeeded Run", async () => {
@@ -553,7 +560,7 @@ test("exhausted lost completion terminates loop with uncertain outcome, never re
   assert.equal(calls(requests, "runs:claim-next").length, 1);
   assert.equal(calls(requests, "/complete").length, 2);
   assert.equal(new Set(calls(requests, "/complete").map(req => req.key)).size, 1);
-  assert.equal(calls(requests, "/release").length, 1);
+  assert.equal(calls(requests, "/release").length, 0);
 });
 
 test("start retry retains the exact lease and own intent", async t => {
@@ -620,15 +627,42 @@ for (const stage of ["start", "context"]) {
   });
 }
 
+test("an unchanged lease ID does not authorize a different holder", async () => {
+  const claim = acquisition();
+  claim.run_lease.leased_by_identity_id = "one";
+  const { client, requests } = harness(req => {
+    if (req.path.endsWith("/renew")) return Response.json({ ...claim.run_lease, leased_by_identity_id: "two" });
+  });
+  await assert.rejects(executeAgentAcquisition(client, claim, options({ execute: () => assert.fail("adapter") })), /ownership/);
+  assert.equal(calls(requests, "/context").length + calls(requests, "/complete").length, 0);
+});
+
+test("an unchanged expiry cannot trigger a renewal storm", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const claim = acquisition(1, 3200);
+  const { client, requests } = harness(req => {
+    if (req.path.endsWith("/renew")) return Response.json(claim.run_lease);
+  });
+  const running = executeAgentAcquisition(client, claim, options({ execute: () => new Promise(() => {}) }));
+  const rejected = assert.rejects(running, /expired/);
+  for (let i = 0; i < 320; i++) {
+    await flush();
+    t.mock.timers.tick(10);
+  }
+  await rejected;
+  assert.ok(calls(requests, "/renew").length > 1 && calls(requests, "/renew").length <= 8);
+  assert.equal(calls(requests, "/complete").length, 0);
+});
+
 test("fresh successful renewal requests have distinct intents while retaining the exact lease", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const result = deferred();
-  const { client, requests } = harness(undefined, { durationMs: 90 });
+  const { client, requests } = harness(undefined, { durationMs: 900 });
   const running = runAgentOnce(client, options({ execute: () => result.promise }));
   await flush();
-  t.mock.timers.tick(30);
+  t.mock.timers.tick(300);
   await flush();
-  t.mock.timers.tick(30);
+  t.mock.timers.tick(300);
   await flush();
   result.resolve({ body: "Longer host result" });
   await running;
@@ -645,11 +679,11 @@ test("renewal response ownership mismatch aborts instead of accepting success", 
     if (req.path.endsWith("/renew") && ++renewals === 2) {
       return Response.json({ ...acquisition(1, 90).run_lease, id: "replacement_lease" });
     }
-  }, { durationMs: 90 });
+  }, { durationMs: 900 });
   const running = runAgentOnce(client, options({ execute: () => new Promise(() => {}) }));
   const rejected = assert.rejects(running, /ownership/);
   await flush();
-  t.mock.timers.tick(30);
+  t.mock.timers.tick(300);
   await rejected;
   assert.equal(calls(requests, "/complete").length, 0);
   assert.equal(calls(requests, "/release")[0].path, "/v1/run-leases/lease_1/release");

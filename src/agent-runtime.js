@@ -162,17 +162,33 @@ export async function executeAgentAcquisition(client, acquisition, input = {}) {
   let runLease = acquisition?.run_lease;
   let expiryTimer;
   let renewal;
-  let completed = false;
+  let releaseOnExit = true;
   let renewalError;
+  const holder = runLease?.leased_by_identity_id;
+  let deadline;
 
-  function watchLease(lease) {
-    const remainingMs = assertLease(lease, runId, leaseId);
+  function watchLease(lease, began = performance.now()) {
+    if (holder && lease?.leased_by_identity_id !== holder) throw new Error("Agent lease ownership changed");
+    const remainingMs = Math.min(assertLease(lease, runId, leaseId), options.ttlSeconds * 1000);
+    deadline = Math.min(performance.now() + remainingMs, began + options.ttlSeconds * 1000);
+    if (lease.renewed_at !== undefined) {
+      const granted = Date.parse(lease.expires_at) - Date.parse(lease.renewed_at);
+      if (!Number.isFinite(granted)) throw new Error("Agent lease has no valid renewal time");
+      deadline = Math.min(deadline, began + granted);
+    }
+    const delay = deadline - performance.now();
+    if (delay <= 0) throw new Error("Agent lease expired during execution");
     runLease = lease;
     clearTimeout(expiryTimer);
     expiryTimer = setTimeout(() => {
       linked.controller.abort(new Error("Agent lease expired during execution"));
-    }, remainingMs);
-    return remainingMs;
+    }, Math.ceil(delay));
+  }
+
+  function remainingLease() {
+    const remaining = Math.min(assertLease(runLease, runId, leaseId), deadline - performance.now());
+    if (remaining <= 0) throw new Error("Agent lease expired during execution");
+    return remaining;
   }
 
   async function renew() {
@@ -180,10 +196,12 @@ export async function executeAgentAcquisition(client, acquisition, input = {}) {
     try {
       // A renewal failure fences execution immediately, rather than continuing
       // the adapter while ownership is uncertain.
+      const began = performance.now();
       const lease = await withAbort(() => client.renewRunLease(
         leaseId, { ttl_seconds: options.ttlSeconds }, { signal, idempotencyKey: newIntent() }
       ), signal);
-      watchLease(lease);
+      remainingLease();
+      watchLease(lease, began);
     } catch (error) {
       renewalError = error;
       linked.controller.abort(error);
@@ -199,7 +217,9 @@ export async function executeAgentAcquisition(client, acquisition, input = {}) {
   }
 
   async function complete(body) {
-    assertLease(runLease, runId, leaseId);
+    remainingLease();
+    // Completion may have committed even if its response never arrives.
+    releaseOnExit = false;
     const run = await request(
       opts => client.completeRun(runId, body, opts), options, signal,
       `swarm-agent-${leaseId}-complete`
@@ -208,7 +228,6 @@ export async function executeAgentAcquisition(client, acquisition, input = {}) {
     if (run.status !== body.outcome) {
       throw new Error("Agent completion did not return the requested terminal outcome");
     }
-    completed = true;
     return run;
   }
 
@@ -231,8 +250,9 @@ export async function executeAgentAcquisition(client, acquisition, input = {}) {
     await renew();
     renewal = (async () => {
       while (!renewalStop.signal.aborted) {
-        const remaining = assertLease(runLease, runId, leaseId);
-        const delay = Math.max(1, Math.floor(Math.min(options.ttlSeconds * 500, remaining / 3)));
+        const remaining = remainingLease();
+        if (remaining <= 250) return; // The independent expiry timer stays armed.
+        const delay = Math.max(250, Math.round(remaining / 3));
         try { await sleep(delay, renewalStop.signal); } catch { return; }
         if (renewalStop.signal.aborted || signal.aborted) return;
         try { await renew(); } catch { return; }
@@ -257,7 +277,10 @@ export async function executeAgentAcquisition(client, acquisition, input = {}) {
     } catch (error) {
       await stopRenewal();
       // Never publish adapter error messages, credentials or a made-up result.
-      if (!(error instanceof SwarmAPIError)) {
+      if (error instanceof SwarmAPIError) {
+        // A nested API error does not prove that the host applied no effects.
+        releaseOnExit = false;
+      } else {
         try { await complete({ lease_id: leaseId, outcome: "failed" }); } catch { /* Preserve adapter failure. */ }
       }
       throw error;
@@ -271,7 +294,7 @@ export async function executeAgentAcquisition(client, acquisition, input = {}) {
     await renewal;
     clearTimeout(expiryTimer);
     linked.cleanup();
-    if (!completed && leaseId && client instanceof SwarmClientBase) {
+    if (releaseOnExit && leaseId && client instanceof SwarmClientBase) {
       await releaseLease(client, leaseId, options?.cleanupTimeoutMs ?? 5000);
     }
   }
